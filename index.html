@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b6e8a">
+<title>Product Scanner</title>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1b2430;--mut:#65707e;--ln:#dde1e7;--ac:#0b6e8a;--ok:#1d7a4d;--no:#b4452f}
+@media(prefers-color-scheme:dark){:root{--bg:#12171d;--card:#1b222b;--ink:#e8ecf1;--mut:#9aa5b3;--ln:#2d3743;--ac:#4cb5d3;--ok:#4cc58a;--no:#e8836d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{position:sticky;top:0;display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:var(--ac);color:#fff;z-index:5}
+header a{color:inherit;text-decoration:none;font-weight:700;font-size:18px}
+main{max-width:560px;margin:0 auto;padding:14px 14px 80px}
+button,.b{font:inherit;border:0;border-radius:8px;padding:11px 16px;background:var(--ac);color:#fff;cursor:pointer;text-decoration:none;display:inline-block;text-align:center}
+button:disabled{opacity:.5}
+button.g,.b.g{background:transparent;color:var(--ac);border:1px solid var(--ln)}
+button.d{background:var(--no)}
+header button{background:#fff;color:var(--ac);padding:7px 14px}
+button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid var(--ac);outline-offset:2px}
+input,textarea{width:100%;font:inherit;padding:11px;border:1px solid var(--ln);border-radius:8px;background:var(--card);color:var(--ink)}
+label{display:block;margin:12px 0 4px;font-weight:600;font-size:14px}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.it{display:block;background:var(--card);border:1px solid var(--ln);border-radius:10px;padding:12px;margin-top:8px;color:inherit;text-decoration:none}
+.it b{display:block}.it small,.mut{color:var(--mut)}
+.pr{font-weight:700;font-size:20px}
+.tag{display:inline-block;padding:2px 10px;border-radius:99px;font-size:13px;font-weight:700;color:#fff;background:var(--ok)}
+.tag.s{background:var(--no)}
+.card{background:var(--card);border:1px solid var(--ln);border-radius:12px;padding:16px;margin-top:10px}
+dl{margin:10px 0}dt{color:var(--mut);font-size:13px;margin-top:8px}dd{margin:0;white-space:pre-wrap;word-break:break-word}
+.code{font-family:ui-monospace,Menlo,monospace;letter-spacing:.5px}
+.qr{width:200px;margin:0 auto;background:#fff;padding:6px;border-radius:6px}.qr svg{width:100%;height:auto;display:block}
+.seg label{display:flex;align-items:center;justify-content:center;margin:0;border:1px solid var(--ln);border-radius:8px;padding:10px;background:var(--card)}
+.seg input{display:none}.seg input:checked+span{font-weight:700}
+.seg label:has(input:checked){background:var(--ok);color:#fff}.seg label:has(input[value="sold"]:checked){background:var(--no)}
+#sc{position:fixed;inset:0;background:#000;z-index:20;display:flex;flex-direction:column}
+#sc video{flex:1;min-height:0;width:100%;object-fit:cover}#sc button{margin:12px}
+#t{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;z-index:30;max-width:90%;text-align:center}
+[hidden]{display:none!important}
+@media print{header,.np,#t{display:none!important}body{background:#fff}.card{border:0}}
+</style></head><body>
+<header><a href="#/">Product Scanner</a><button id="bs">Scan</button></header>
+<main id="v"></main>
+<div id="sc" hidden><video id="cv" playsinline muted></video><button class="g" id="sx" style="color:#fff">Cancel</button></div>
+<div id="t" hidden></div>
+<script>
+const CUR='IDR',LOC='id-ID';
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money=n=>new Intl.NumberFormat(LOC,{style:'currency',currency:CUR,maximumFractionDigits:0}).format(n||0);
+const enc=encodeURIComponent;
+const tag=p=>`<span class="tag ${p.status==='sold'?'s':''}">${p.status==='sold'?'Sold':'Available'}</span>`;
+function toast(m){const t=$('#t');t.textContent=m;t.hidden=false;clearTimeout(toast.i);toast.i=setTimeout(()=>t.hidden=true,3500)}
+const lsGet=k=>{try{return JSON.parse(localStorage[k])}catch(e){return null}};
+const lsSet=(k,v)=>{try{localStorage[k]=JSON.stringify(v)}catch(e){}};
+const b64=s=>btoa(unescape(encodeURIComponent(s)));
+const unb=s=>decodeURIComponent(escape(atob(s.replace(/\s/g,''))));
+const link=c=>location.origin+location.pathname+'#/p/'+c;
+
+/* ---- Data: products.json {c:{counters}, p:[products]} stored in the repo ---- */
+let D={c:{},p:[]},T=0,G=lsGet('ps_gh'),fresh={};   // G = owner's GitHub settings (only on the owner's device)
+async function gh(path,o={}){
+  let r;try{r=await fetch(`https://api.github.com/repos/${G.o}/${G.r}/contents/${path}`,{...o,cache:'no-store',headers:{Authorization:'Bearer '+G.t,Accept:'application/vnd.github+json','Content-Type':'application/json',...o.headers}})}
+  catch(e){throw new Error('No connection. Try again.')}
+  if(!r.ok){const m={401:'GitHub token is invalid or expired.',403:'Token lacks permission (needs Contents: read and write).',404:'Not found. Check owner, repo name and token access.',409:'The file changed. Try again.',422:'Conflict. Try again.'};throw new Error(m[r.status]||'GitHub error '+r.status)}
+  return r.json();
+}
+const readDB=async()=>{const j=await gh('products.json');return{sha:j.sha,d:JSON.parse(unb(j.content))}};
+const ser=d=>'{"c":'+JSON.stringify(d.c)+',\n"p":[\n'+d.p.map(p=>JSON.stringify(p)).join(',\n')+'\n]}';
+const writeDB=async(d,sha,msg)=>{await gh('products.json',{method:'PUT',body:JSON.stringify({message:msg,content:b64(ser(d)),sha})});D=d;T=Date.now();lsSet('ps_db',D)};
+async function db(force){
+  if(!force&&T&&Date.now()-T<60000)return D;
+  try{D=G?(await readDB()).d:await(await fetch('products.json',{cache:'no-cache'})).json();T=Date.now();lsSet('ps_db',D)}
+  catch(e){const c=lsGet('ps_db');if(!c)throw e;D=c;toast('Offline: showing last saved copy')}
+  return D;
+}
+function gen(d,brand){   // BRD-YYMM-NNNN, counter never reused
+  const s=(brand||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+  const b=((s[0]||'X')+s.slice(1).replace(/[AEIOU]/g,'')+s+'XXX').slice(0,3);
+  const n=new Date(),pre=b+'-'+String(n.getFullYear()).slice(2)+String(n.getMonth()+1).padStart(2,'0');
+  d.c[pre]=(d.c[pre]||0)+1;return pre+'-'+String(d.c[pre]).padStart(4,'0');
+}
+async function putImg(name,blob){
+  let sha;try{sha=(await gh('images/'+name)).sha}catch(e){}
+  const data=await new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result);f.readAsDataURL(blob)});
+  await gh('images/'+name,{method:'PUT',body:JSON.stringify({message:'Photo '+name,content:data.split(',')[1],sha})});return data;
+}
+async function shrink(f){   // max 800px, WebP (JPEG on browsers without WebP encoding)
+  const im=await createImageBitmap(f),k=Math.min(1,800/Math.max(im.width,im.height)),c=document.createElement('canvas');
+  c.width=im.width*k|0;c.height=im.height*k|0;c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+  let ext='webp',b=await new Promise(r=>c.toBlob(r,'image/webp',.75));
+  if(!b||b.type!=='image/webp'){ext='jpg';b=await new Promise(r=>c.toBlob(r,'image/jpeg',.75))}
+  return{b,ext};
+}
+const qr=t=>{try{const q=qrcode(0,'M');q.addData(t);q.make();return q.createSvgTag({cellSize:4,margin:1,scalable:true})}catch(e){return '<small>QR library not loaded. Check your connection and reload.</small>'}};
+function qrPng(code){   // QR + code text as a PNG for printing on tags
+  const q=qrcode(0,'M');q.addData(link(code));q.make();
+  const n=q.getModuleCount(),m=4,s=Math.max(6,Math.floor(600/(n+2*m))),w=(n+2*m)*s,c=document.createElement('canvas');
+  c.width=w;c.height=w+56;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.fillStyle='#000';
+  for(let r=0;r<n;r++)for(let k=0;k<n;k++)if(q.isDark(r,k))x.fillRect((k+m)*s,(r+m)*s,s,s);
+  x.font='bold 32px monospace';x.textAlign='center';x.fillText(code,w/2,w+34);
+  c.toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=code+'.png';a.click()});
+}
+const retry=m=>`<div class="card"><b>Can't load</b><p class="mut">${esc(m)}</p><button onclick="route()">Try again</button></div>`;
+
+/* ---- Views ---- */
+let lim=50;
+async function vList(){
+  $('#v').innerHTML=`<input id="q" type="search" placeholder="Search name, brand, code, ref" autocomplete="off">
+  ${G?'<div class="np" style="margin-top:10px"><a class="b" href="#/new">Add product</a></div>':''}
+  <div id="ls"><p class="mut">Loading…</p></div><div id="mo" class="np"></div>
+  <p class="mut np" style="margin-top:24px;font-size:14px">${G?`Owner mode · ${esc(G.o)}/${esc(G.r)} · <a href="#" id="lo">Sign out</a>`:'<a href="#/owner">Owner sign in</a>'}</p>`;
+  if(G)$('#lo').onclick=e=>{e.preventDefault();G=null;localStorage.removeItem('ps_gh');route()};
+  let d;try{d=await db()}catch(e){$('#ls').innerHTML=retry(e.message);return}
+  const draw=()=>{const q=$('#q').value.toLowerCase().trim();
+    const l=d.p.filter(p=>[p.name,p.brand,p.code,p.ref].join(' ').toLowerCase().includes(q)).sort((a,b)=>b.updated-a.updated);
+    $('#ls').innerHTML=l.length?l.slice(0,lim).map(p=>`<a class="it" href="#/p/${esc(p.code)}"><div class="row" style="align-items:center"><div><b>${esc(p.name)}</b><small>${esc(p.brand)} · <span class="code">${esc(p.code)}</span></small></div><div style="text-align:right;flex:none"><div class="pr" style="font-size:16px">${money(p.price)}</div>${tag(p)}</div></div></a>`).join(''):'<p class="mut">No products found.</p>';
+    $('#mo').innerHTML=l.length>lim?'<button class="g" id="more" style="width:100%;margin-top:10px">Show more</button>':'';
+    const m=$('#more');if(m)m.onclick=()=>{lim+=50;draw()}};
+  $('#q').oninput=()=>{lim=50;draw()};draw();
+}
+async function vView(c){
+  $('#v').innerHTML='<p class="mut">Loading…</p>';
+  let d;try{d=await db()}catch(e){$('#v').innerHTML=retry(e.message);return}
+  const p=d.p.find(x=>x.code===c);
+  if(!p){$('#v').innerHTML='<div class="card"><b>Product not found</b><p class="mut">It may have been removed.</p><a class="b" href="#/">Back to list</a></div>';return}
+  const img=p.image?(fresh[c]||'images/'+esc(p.image)+'?v='+p.updated):'';
+  $('#v').innerHTML=`<div class="card"><div class="row" style="align-items:start"><div><h2 style="margin:0">${esc(p.name)}</h2><div class="mut">${esc(p.brand)}</div></div><div style="text-align:right;flex:none">${tag(p)}</div></div>
+  ${img?`<img src="${img}" alt="" loading="lazy" style="width:100%;border-radius:8px;margin-top:10px">`:''}
+  <div class="pr" style="margin-top:8px">${money(p.price)}</div>
+  <dl><dt>Product code</dt><dd class="code">${esc(p.code)}</dd><dt>Reference / machine no.</dt><dd>${esc(p.ref)||'-'}</dd><dt>Description</dt><dd>${esc(p.description)||'-'}</dd></dl>
+  <div class="qr">${qr(link(p.code))}</div></div>
+  <div class="row np" style="margin-top:12px"><button class="g" onclick="print()">Print label</button><button class="g" id="cp">Copy link</button></div>
+  ${G?`<div class="row np" style="margin-top:8px"><button id="qd">Download QR (PNG)</button><button id="tg">${p.status==='sold'?'Mark available':'Mark sold'}</button></div>
+  <div class="row np" style="margin-top:8px"><a class="b g" href="#/e/${esc(p.code)}">Edit</a><button class="d" id="dl">Delete</button></div>`:''}`;
+  $('#cp').onclick=()=>navigator.clipboard?.writeText(link(p.code)).then(()=>toast('Link copied'),()=>toast('Copy failed'));
+  if(!G)return;
+  $('#qd').onclick=()=>qrPng(p.code);
+  $('#tg').onclick=async e=>{e.target.disabled=true;try{const{sha,d}=await readDB(),x=d.p.find(z=>z.code===c);x.status=x.status==='sold'?'available':'sold';x.updated=Date.now();await writeDB(d,sha,'Status '+c);toast('Saved. Public page updates in 1-2 min.');vView(c)}catch(x){toast(x.message);e.target.disabled=false}};
+  $('#dl').onclick=async e=>{if(!confirm('Delete "'+p.name+'"? This cannot be undone from the app.'))return;e.target.disabled=true;
+    try{const{sha,d}=await readDB();d.p=d.p.filter(z=>z.code!==c);await writeDB(d,sha,'Delete '+c);
+      if(p.image)try{const f=await gh('images/'+p.image);await gh('images/'+p.image,{method:'DELETE',body:JSON.stringify({message:'Delete photo '+c,sha:f.sha})})}catch(x){}
+      toast('Deleted');location.hash='#/'}catch(x){toast(x.message);e.target.disabled=false}};
+}
+async function vForm(c,prm){
+  let e=null;
+  if(c){$('#v').innerHTML='<p class="mut">Loading…</p>';try{e=(await db(true)).p.find(x=>x.code===c)}catch(x){toast(x.message)}if(!e){location.hash='#/';return}}
+  const p=e||{name:'',brand:'',ref:prm.get('r')||'',description:'',price:'',status:'available'};
+  $('#v').innerHTML=`<h2 style="margin:4px 0">${e?'Edit product':'Add product'}</h2>
+  <label for="n">Product name</label><input id="n" value="${esc(p.name)}" required>
+  <label for="b">Brand</label><input id="b" value="${esc(p.brand)}">
+  <label for="r">Reference or machine number</label><div class="row"><input id="r" value="${esc(p.ref)}" style="flex:3"><button class="g" id="sr" style="flex:1">Scan</button></div>
+  <label>Product code</label><input class="code" readonly value="${e?esc(e.code):'Generated when you save'}">
+  <label for="d">Description</label><textarea id="d" rows="4">${esc(p.description)}</textarea>
+  <label for="p">Price (${CUR})</label><input id="p" type="number" inputmode="numeric" min="0" value="${esc(p.price)}">
+  <label for="f">Photo ${e&&e.image?'(choose a new one to replace)':'(optional)'}</label><input id="f" type="file" accept="image/*">
+  <label>Status</label><div class="row seg"><label><input type="radio" name="s" value="available" ${p.status!=='sold'?'checked':''}><span>Available</span></label><label><input type="radio" name="s" value="sold" ${p.status==='sold'?'checked':''}><span>Sold</span></label></div>
+  <div class="row" style="margin-top:18px"><a class="b g" href="#/${e?'p/'+esc(c):''}">Cancel</a><button id="sv">Save</button></div>`;
+  $('#sr').onclick=()=>scan(t=>{$('#r').value=t});
+  $('#sv').onclick=async()=>{
+    const n=$('#n').value.trim();if(!n){toast('Enter a product name');$('#n').focus();return}
+    const q={name:n,brand:$('#b').value.trim(),ref:$('#r').value.trim(),description:$('#d').value.trim(),price:+$('#p').value||0,status:document.querySelector('[name=s]:checked').value};
+    const bt=$('#sv');bt.disabled=true;bt.textContent='Saving…';
+    try{
+      const f=$('#f').files[0],img=f?await shrink(f):null,{sha,d}=await readDB();let x;
+      if(e){x=d.p.find(z=>z.code===e.code);if(!x)throw new Error('Product no longer exists');Object.assign(x,q)}
+      else{x={code:gen(d,q.brand),...q};d.p.push(x)}
+      if(img){x.image=x.code+'.'+img.ext;fresh[x.code]=await putImg(x.image,img.b)}
+      x.updated=Date.now();await writeDB(d,sha,(e?'Edit ':'Add ')+x.code);
+      toast('Saved. Public page updates in 1-2 min.');location.hash='#/p/'+x.code;
+    }catch(x){toast(x.message);bt.disabled=false;bt.textContent='Save'}
+  };
+}
+function vOwner(){
+  const g=G||{o:location.hostname.split('.')[0],r:location.pathname.split('/')[1]||''};
+  $('#v').innerHTML=`<div class="card"><h2 style="margin:0 0 4px">Owner sign in</h2>
+  <p class="mut" style="margin:0">Create a GitHub fine-grained token limited to this repo with <b>Contents: Read and write</b>. It is stored only on this device.</p>
+  <form id="lf"><label for="o">GitHub username</label><input id="o" value="${esc(g.o)}" autocapitalize="none" required>
+  <label for="r">Repository name</label><input id="r" value="${esc(g.r)}" autocapitalize="none" required>
+  <label for="t">Token</label><input id="t" type="password" autocomplete="off" required>
+  <button style="width:100%;margin-top:16px" id="li">Connect</button></form></div>`;
+  $('#lf').onsubmit=async ev=>{ev.preventDefault();const b=$('#li');b.disabled=true;
+    G={o:$('#o').value.trim(),r:$('#r').value.trim(),t:$('#t').value.trim()};
+    try{await readDB();lsSet('ps_gh',G);T=0;toast('Connected');location.hash='#/'}catch(x){G=lsGet('ps_gh');toast(x.message);b.disabled=false}};
+}
+
+/* ---- Scanner: native BarcodeDetector, jsQR (QR only) fallback ---- */
+let stream,tm;
+function stop(){$('#sc').hidden=true;clearTimeout(tm);stream&&stream.getTracks().forEach(t=>t.stop());stream=null}
+async function scan(cb){
+  const o=$('#sc'),v=$('#cv');o.hidden=false;
+  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});v.srcObject=stream;await v.play()}
+  catch(e){stop();toast('Camera blocked. Allow camera access (HTTPS required).');return}
+  let det=null;
+  if('BarcodeDetector' in window)det=new BarcodeDetector();
+  else if(!window.jsQR)await new Promise(r=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';s.onload=s.onerror=r;document.head.appendChild(s)});
+  const cv=document.createElement('canvas'),x=cv.getContext('2d',{willReadFrequently:true});
+  const tick=async()=>{if(!stream)return;let t;
+    try{if(det){const r=await det.detect(v);t=r[0]&&r[0].rawValue}
+      else if(v.videoWidth&&window.jsQR){cv.width=v.videoWidth;cv.height=v.videoHeight;x.drawImage(v,0,0);const i=x.getImageData(0,0,cv.width,cv.height);const r=jsQR(i.data,i.width,i.height);t=r&&r.data}}catch(e){}
+    if(t){stop();cb(t)}else tm=setTimeout(tick,250)};
+  tick();
+}
+$('#sx').onclick=stop;
+$('#bs').onclick=()=>scan(async t=>{
+  const i=t.indexOf('#/p/');if(i>=0){location.hash=t.slice(i);return}
+  try{const p=(await db()).p.find(p=>p.code===t||p.ref===t);
+    if(p)location.hash='#/p/'+p.code;
+    else if(G&&confirm('No product matches "'+t+'". Add it as a new product?'))location.hash='#/new?r='+enc(t);
+    else if(!G)toast('No product matches this code.')}
+  catch(e){toast(e.message)}
+});
+
+function route(){
+  stop();const h=location.hash.slice(1)||'/',[path,q]=h.split('?'),prm=new URLSearchParams(q||''),s=path.split('/');
+  if(s[1]==='p'&&s[2])vView(decodeURIComponent(s[2]));
+  else if(s[1]==='owner')vOwner();
+  else if(s[1]==='new'||(s[1]==='e'&&s[2])){if(!G){location.hash='#/owner';return}vForm(s[1]==='e'?decodeURIComponent(s[2]):null,prm)}
+  else vList();
+  scrollTo(0,0);
+}
+addEventListener('hashchange',route);route();
+if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script></body></html>
